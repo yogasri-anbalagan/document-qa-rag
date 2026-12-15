@@ -1,0 +1,177 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Document Q&amp;A</title>
+  <style>
+    body {
+      margin: 0;
+      background: #f2f5f4;
+      color: #182d28;
+      font: 1rem/1.6 system-ui, sans-serif;
+    }
+    main { max-width: 42rem; margin: 3rem auto; padding: 0 1rem; }
+    h1 { font-size: clamp(2rem, 6vw, 3rem); margin: 0 0 .75rem; }
+    form, #result {
+      background: white;
+      border: 1px solid #cadbd5;
+      border-radius: .75rem;
+      margin: 1rem 0;
+      padding: 1.25rem;
+    }
+    label, summary { font-weight: 650; }
+    input, textarea, button { font: inherit; }
+    input, textarea { display: block; margin: .5rem 0 .75rem; max-width: 100%; }
+    textarea {
+      box-sizing: border-box;
+      width: 100%;
+      border: 1px solid #66887e;
+      border-radius: .35rem;
+      padding: .5rem;
+    }
+    button {
+      background: #145c4b;
+      color: white;
+      border: 0;
+      border-radius: .35rem;
+      padding: .45rem .85rem;
+      cursor: pointer;
+    }
+    button:disabled { opacity: .55; cursor: default; }
+    details { border-top: 1px solid #cadbd5; padding: .65rem 0; }
+    summary { cursor: pointer; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Document Q&amp;A</h1>
+
+    <form id="upload-form">
+      <label for="pdf">PDF document</label>
+      <input id="pdf" name="file" type="file" accept=".pdf,application/pdf" required>
+      <button id="upload-button">Upload PDF</button>
+      <div id="upload-status" role="status"></div>
+    </form>
+
+    <form id="ask-form">
+      <label for="question">Question</label>
+      <textarea id="question" rows="3" required></textarea>
+      <button id="ask-button" disabled>Ask question</button>
+    </form>
+
+    <div id="ask-status" role="status"></div>
+
+    <section id="result" aria-labelledby="answer-heading" hidden>
+      <h2 id="answer-heading">Answer</h2>
+      <p id="answer"></p>
+      <div id="sources"></div>
+    </section>
+  </main>
+
+  <script>
+    const uploadForm = document.querySelector("#upload-form");
+    const askForm = document.querySelector("#ask-form");
+    const uploadButton = document.querySelector("#upload-button");
+    const askButton = document.querySelector("#ask-button");
+    const uploadStatus = document.querySelector("#upload-status");
+    const askStatus = document.querySelector("#ask-status");
+    const questionInput = document.querySelector("#question");
+    const result = document.querySelector("#result");
+    const answer = document.querySelector("#answer");
+    const sources = document.querySelector("#sources");
+
+    let documentId = null;
+
+    async function readResponse(response) {
+      const data = await response.json().catch(() => null);
+
+      if (!response.ok) {
+        const message = typeof data === "string" ? data : data?.detail;
+        throw new Error(message || `Request failed (${response.status}).`);
+      }
+
+      return data;
+    }
+
+    uploadForm.addEventListener("submit", async (event) => {
+      event.preventDefault();
+
+      const formData = new FormData(uploadForm);
+      documentId = null;
+      uploadButton.disabled = true;
+      askButton.disabled = true;
+      result.hidden = true;
+      askStatus.textContent = "";
+      uploadStatus.textContent = "Reading PDF…";
+
+      try {
+        const response = await fetch("/documents", {
+          method: "POST",
+          body: formData
+        });
+        const data = await readResponse(response);
+
+        documentId = data.documentId;
+        uploadStatus.textContent =
+          `${data.fileName} is ready (${data.chunkCount} passages).`;
+        questionInput.focus();
+      } catch (error) {
+        uploadStatus.textContent = error.message;
+      } finally {
+        uploadButton.disabled = false;
+        askButton.disabled = documentId === null;
+      }
+    });
+
+    askForm.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      if (!documentId) return;
+
+      const question = questionInput.value.trim();
+      if (!question) {
+        askStatus.textContent = "Enter a question.";
+        return;
+      }
+
+      askButton.disabled = true;
+      uploadButton.disabled = true;
+      result.hidden = true;
+      askStatus.textContent = "Searching the PDF and generating an answer…";
+
+      try {
+        const response = await fetch(`/documents/${documentId}/ask`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ question })
+        });
+        const data = await readResponse(response);
+
+        answer.textContent = data.answer ?? data.message;
+        sources.replaceChildren();
+
+        for (const source of data.sources) {
+          const details = document.createElement("details");
+          const summary = document.createElement("summary");
+          const passage = document.createElement("p");
+
+          summary.textContent =
+            `Retrieved passage · Page ${source.pageNumber} · Chunk ${source.chunkNumber}`;
+          passage.textContent = source.text;
+
+          details.append(summary, passage);
+          sources.append(details);
+        }
+
+        result.hidden = false;
+        askStatus.textContent = "Answer ready.";
+      } catch (error) {
+        askStatus.textContent = error.message;
+      } finally {
+        askButton.disabled = false;
+        uploadButton.disabled = false;
+      }
+    });
+  </script>
+</body>
+</html>
